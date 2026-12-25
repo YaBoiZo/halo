@@ -15,9 +15,11 @@ from __future__ import annotations
 import ctypes
 import os
 import contextlib
+import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import AppKit
 import ApplicationServices as AX
@@ -237,6 +239,21 @@ def _in_a_panel(pid: int) -> bool:
             return True
         element = _ax_get(element, "AXParent")
     return False
+
+
+def fill_panel_field(hwnd: int, text: str) -> bool:
+    """Put text into a Save box's field the way typing would (over the selection), without key events: typed names
+    reached the box, then turned up again in the document behind it when Halo closed. False: type it instead."""
+    row = _row(hwnd)
+    if "\n" in text or not row or not _in_a_panel(int(row["kCGWindowOwnerPID"])):
+        return False
+    field = _ax_get(AX.AXUIElementCreateSystemWide(), "AXFocusedUIElement")
+    if field is None or _ax_get(field, "AXRole") != "AXTextField" or _ax_get(field, "AXSubrole") == "AXSecureTextField":
+        return False
+    before = _ax_get(field, "AXValue")
+    AX.AXUIElementSetAttributeValue(field, "AXSelectedText", text)
+    after = _ax_get(field, "AXValue")
+    return after != before and text in str(after or "") or before == after == text
 
 
 def _post_key(event) -> None:
@@ -590,6 +607,16 @@ def install() -> None:
     ctypes.WinError = lambda *_: OSError("not on Windows")
     if not hasattr(ctypes, "HRESULT"):
         ctypes.HRESULT = ctypes.c_long
+    load_all()
+
+
+def load_all() -> None:
+    """Look up every macOS name Halo uses once, on one thread. pyobjc finds them on first use, and two threads doing
+    that together crashed the first request (KeyError: 'AXUIElementCopyAttributeValue')."""
+    modules = {"AX": AX, "Quartz": Quartz, "AppKit": AppKit}
+    for file in Path(__file__).parent.glob("*.py"):
+        for module, name in re.findall(r"\b(AX|Quartz|AppKit)\.([A-Za-z]\w+)", file.read_text(encoding="utf-8")):
+            getattr(modules[module], name, None)
 
 
 def clipboard_get() -> str | None:

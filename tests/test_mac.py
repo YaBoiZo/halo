@@ -221,3 +221,31 @@ class FreefallTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_macos_names_are_loaded_before_any_thread_needs_them():
+    import subprocess
+    import sys
+    code = ("import halo, ApplicationServices as AX, Quartz; "
+            "assert 'AXUIElementCopyAttributeValue' in vars(AX) and 'CGEventPost' in vars(Quartz)")
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=30)
+
+
+def test_a_save_box_name_is_filled_in_and_anything_else_is_typed(monkeypatch):
+    from halo import mac_win32 as mac
+    field = {"AXRole": "AXTextField", "AXValue": "Untitled"}
+    monkeypatch.setattr(mac, "_row", lambda _h: {"kCGWindowOwnerPID": 7})
+    monkeypatch.setattr(mac, "_in_a_panel", lambda _p: True)
+    monkeypatch.setattr(mac, "_ax_get", lambda el, name: field if name == "AXFocusedUIElement" else el.get(name))
+
+    class FakeAX:
+        AXUIElementCreateSystemWide = staticmethod(lambda: {})
+        AXUIElementSetAttributeValue = staticmethod(lambda el, _name, value: el.update(AXValue=value))
+
+    monkeypatch.setattr(mac, "AX", FakeAX)
+    assert mac.fill_panel_field(1, "Halo note") and field["AXValue"] == "Halo note"
+    field["AXSubrole"] = "AXSecureTextField"
+    assert not mac.fill_panel_field(1, "secret") and field["AXValue"] == "Halo note"
+    del field["AXSubrole"]
+    monkeypatch.setattr(mac, "_in_a_panel", lambda _p: False)
+    assert not mac.fill_panel_field(1, "hello") and field["AXValue"] == "Halo note"

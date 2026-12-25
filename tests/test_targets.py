@@ -90,3 +90,18 @@ class PilotTargets(unittest.TestCase):
             self.assertIn("Delete", hold["confirm"])
             self.assertIn("changed", dc.execute(hold["action"], hold["args"]))
         self.click.assert_not_called()
+
+
+def test_zoom_keys_work_and_an_unknown_key_presses_nothing(monkeypatch):
+    import pytest
+    from halo import desktop
+    sent = []
+    monkeypatch.setattr(desktop._user32, "keybd_event", lambda vk, _s, up, _e: sent.append((vk, up)), raising=False)
+    for combo in ("cmd+plus", "cmd++", "cmd+="):
+        sent.clear()
+        desktop.press(combo)
+        assert (0xBB, 0) in sent and len(sent) == 4
+    sent.clear()
+    with pytest.raises(ValueError):
+        desktop.press("cmd+banana")
+    assert sent == []

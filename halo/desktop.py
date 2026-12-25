@@ -157,6 +157,7 @@ def _enter_sends(win: Any) -> bool:
     return MAC and bool(_CHAT.search(f"{getattr(win, 'app', '')} {win.Name}"))
 
 _VK = {
+    "plus": 0xBB, "=": 0xBB, "equals": 0xBB, "minus": 0xBD, "-": 0xBD,
     "ctrl": 0x11,
     "control": 0x11,
     "shift": 0x10,
@@ -231,7 +232,7 @@ def focus(hwnd: int) -> bool:
 
 def press(combo: str) -> None:
     """Press e.g. 'f12', 'ctrl+shift+i' with real key events."""
-    keys = [k.strip().lower() for k in combo.split("+") if k.strip()]
+    keys = [k.strip().lower() for k in combo.replace("++", "+plus").split("+") if k.strip()]
     vks = []
     for k in keys:
         if k in _VK:
@@ -1382,6 +1383,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                     _glide(el.x, el.y)
             if _enter_sends(win):
                 text = " ".join(text.split("\n"))
+            if MAC and not killswitch.cancelled() and auto.mac.fill_panel_field(hwnd, text):
+                return f"Typed into {field or win.Name}."
             with _keys_to(hwnd):
                 typed = type_text(text, hwnd)
             if not typed:
@@ -1441,7 +1444,10 @@ def execute(action: str, args: dict[str, Any]) -> str:
             return f"{'macOS' if MAC else 'Windows'} wouldn't let me focus {win.Name}."
         if action == "keys":
             with _keys_to(hwnd):
-                press(args["keys"])
+                try:
+                    press(args["keys"])
+                except ValueError as exc:       # nothing was pressed: say so, and the run can try another way
+                    return f"{exc}. Use the menu instead."
             return f"Pressed {args['keys']} in {win.Name}."
         if action == "click":
             if args.get("visual") and args["visual"] not in _snapshot(win, fresh=True, unnamed=True):
