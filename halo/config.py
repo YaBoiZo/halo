@@ -1,0 +1,18 @@
+"""Settings, all from environment variables. No key is ever stored in this folder."""
+import os
+from pathlib import Path
+
+# OPENAI_API_KEY set: the official API. Not set: the login the Codex CLI keeps on this Mac.
+API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+API_URL = os.getenv("HALO_API_URL", "https://api.openai.com/v1").rstrip("/")
+CODEX_AUTH = Path(os.getenv("HALO_CODEX_AUTH", "~/.codex/auth.json")).expanduser()
+
+PILOT_MODEL = os.getenv("HALO_MODEL", "gpt-6.1-terra")
+PILOT_EFFORT = os.getenv("HALO_EFFORT", "none")
+PILOT_TIER = os.getenv("HALO_TIER", "")             # "priority" is faster and uses more of your allowance
+PILOT_STEP_TIMEOUT_S = float(os.getenv("HALO_STEP_TIMEOUT_S", "25"))
+SHOW_CURSOR = os.getenv("HALO_CURSOR", "1") == "1"
+
+# short names -> the app's name in /Applications
+HANDS_APPS = {"chrome": "Google Chrome", "notepad": "TextEdit", "calc": "Calculator", "code": "Visual Studio Code",
+              "explorer": "Finder", "wt": "Terminal"}
