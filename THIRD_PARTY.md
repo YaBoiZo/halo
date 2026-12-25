@@ -2,7 +2,7 @@
 
 ## OpenUltron (Apache-2.0)
 
-`halo/pilot.py` and `halo/desktop.py` started as OpenUltron's `pilot_mode.py` and `desktop_control.py` and were changed heavily. License: [LICENSE](LICENSE). Its notice: [NOTICE-OpenUltron](NOTICE-OpenUltron). (That notice also names a head model and a voice model. Neither is in Halo.)
+`halo/pilot.py` and `halo/desktop.py` started as OpenUltron's `pilot_mode.py` and `desktop_control.py` and were changed heavily. License: [LICENSE](LICENSE). Its notice: [NOTICE-OpenUltron](NOTICE-OpenUltron). (That notice also names a head model and a voice model. Neither is in this repo.)
 
 ## Freefall (MIT)
 
@@ -31,3 +31,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Only with the optional voice
+
+Nothing here is in this repo. `pip install -e '.[voice]'` and the first `halo talk` download it to your Mac, each under its own license:
+
+- Kokoro-82M voice (Apache-2.0), run by kokoro-onnx (MIT), which uses phonemizer and espeak-ng (GPL-3.0)
+- faster-whisper (MIT) with OpenAI's Whisper small.en weights (MIT)
+- WebRTC echo remover through livekit (Apache-2.0)
+- sounddevice (MIT)

@@ -8,6 +8,8 @@ halo "put Chrome on the left half and close the calculator"
 halo "write down the total on this invoice in a new note"
 ```
 
+It can also talk: say "Halo, open Notes", and an orb shows it listening, thinking and speaking while it works and answers out loud.
+
 It is my own take on the idea behind OpenAI's Skydive, built from open source parts. It is not made by, affiliated with or a copy of OpenAI's app, and none of their code is in here.
 
 ## Install
@@ -38,6 +40,20 @@ Halo needs a model that can see. It uses the first of these it finds:
 OpenAI doesn't document the second way for other apps, so it could stop working, and it's on you to check it fits your plan's terms.
 The default model is `gpt-6.1-terra`. Change it with `HALO_MODEL`, or point `HALO_API_URL` at any server that speaks the Responses API and takes pictures. No key is stored in this folder.
 
+## Talk to it
+
+```bash
+.venv/bin/pip install -e '.[voice]'
+.venv/bin/halo talk           # say "Halo", then what to do
+.venv/bin/halo talk --type    # type instead, it still answers out loud
+```
+
+- Your microphone audio stays on your Mac. The words you say to Halo go to the model, the same as typed ones.
+- The first start asks before it downloads the voice (about 350 MB), then gets the speech model (about 480 MB).
+- After an answer you have 20 seconds to go on without saying "Halo". Say "stop" to stop it, even while it talks.
+- When something needs a yes, it asks out loud but waits for your click. A voice in the room can't approve anything.
+- macOS asks for the Microphone once. Change the voice with `HALO_VOICE`.
+
 ## Add it to your agent
 
 Halo is an MCP server with one main tool, `use_mac`:
@@ -67,7 +83,7 @@ Or from Python: `from halo.cli import do; print(do("open Notes"))`
 
 - macOS only.
 - It looks once per step. Skydive watches live video, so it reacts faster.
-- Text commands only here. No microphone or voice is included.
+- English only when you talk to it, and it answers to anyone who says its name.
 - It uses your real pointer, so you can't work on something else while it runs.
 
 ## Test it

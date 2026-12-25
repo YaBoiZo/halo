@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "halo-mac"
-version = "1.0.0"
+version = "1.1.0"
 description = "Tell your Mac what to do. Halo sees the screen and works the real mouse and keyboard."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,12 +15,13 @@ dependencies = ["httpx>=0.27", "mcp>=1.2,<2", "pillow>=10", "psutil>=5.9",
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+voice = ["av<16", "faster-whisper>=1.2,<2", "kokoro-onnx>=0.6,<0.7", "livekit>=1.4,<2", "numpy>=2", "sounddevice>=0.5"]
 
 [project.scripts]
 halo = "halo.cli:main"
 
 [tool.setuptools]
-packages = ["halo"]
+packages = ["halo", "halo.voice"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

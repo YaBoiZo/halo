@@ -1,10 +1,11 @@
-"""halo "add 12 and 30 in Calculator"   |   halo check   |   halo mcp"""
+"""halo "add 12 and 30 in Calculator"   |   halo talk   |   halo check   |   halo mcp"""
 from __future__ import annotations
 
 import argparse
 import logging
 import subprocess
 import sys
+from collections.abc import Callable
 
 import Quartz
 
@@ -34,14 +35,14 @@ def problems() -> list[str]:
     return out
 
 
-def do(task: str) -> str:
+def do(task: str, ask: Callable[[str], bool] = ask_user) -> str:
     """Run one request to its end and return what Halo said."""
     if wrong := problems():
         return "Not ready. " + " ".join(wrong)
     pilot.PENDING.clear()
     said = "".join(pilot.run("cli", task)).strip()
     if pilot.PENDING:
-        said = pilot.confirm_pending() if ask_user(pilot.PENDING["ask"]) else "You said no, so I left it."
+        said = pilot.confirm_pending() if ask(pilot.PENDING["ask"]) else "You said no, so I left it."
     return said
 
 
@@ -61,7 +62,8 @@ def check() -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="halo", description="Say what to do on your Mac. Esc three times stops it.")
-    parser.add_argument("task", nargs="+", help='a request in plain words, or "check", or "mcp"')
+    parser.add_argument("task", nargs="+", help='a request in plain words, or "talk", "check" or "mcp"')
+    parser.add_argument("--type", action="store_true", help="with talk: type instead of speaking, it still answers out loud")
     parser.add_argument("-v", "--verbose", action="store_true", help="show each step")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
@@ -73,6 +75,9 @@ def main() -> int:
         from halo import mcp_server
         mcp_server.main()
         return 0
+    if args.task == ["talk"]:
+        from halo.voice import talk
+        return talk.main(typed=args.type)
     cursor.build()
     print(do(" ".join(args.task)))
     return 0

@@ -13,6 +13,12 @@ PILOT_TIER = os.getenv("HALO_TIER", "")             # "priority" is faster and u
 PILOT_STEP_TIMEOUT_S = float(os.getenv("HALO_STEP_TIMEOUT_S", "25"))
 SHOW_CURSOR = os.getenv("HALO_CURSOR", "1") == "1"
 
+# halo talk (optional, needs the "voice" extra)
+VOICE_DIR = Path(os.getenv("HALO_VOICE_DIR", "~/.halo/voice")).expanduser()
+VOICE = os.getenv("HALO_VOICE", "af_heart")         # any Kokoro voice
+VOICE_SPEED = float(os.getenv("HALO_VOICE_SPEED", "1.05"))
+HEARING = os.getenv("HALO_HEARING", "small.en")     # any faster-whisper model
+
 # short names -> the app's name in /Applications
 HANDS_APPS = {"chrome": "Google Chrome", "notepad": "TextEdit", "calc": "Calculator", "code": "Visual Studio Code",
               "explorer": "Finder", "wt": "Terminal"}

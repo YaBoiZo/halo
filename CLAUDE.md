@@ -12,6 +12,8 @@ Goal: Halo works on this Mac and the user's own agent can call it. Do the steps 
    - Their own Python agent: `from halo.cli import do`, then `do("open Notes")`. It blocks until the job is over and returns one short text. Run it in a thread in async code.
 6. Prove it: tell the user the pointer will move, then run `.venv/bin/halo "open Calculator and add 12 and 30"`. Expect an answer with 42.
 
+7. Optional, if they want to talk to it: `.venv/bin/pip install -e '.[voice]'`, then the user runs `.venv/bin/halo talk` in their own terminal. It asks before downloading the voice.
+
 ## Rules when you call Halo
 
 - Only for something the user asked for. Pass their request whole, in plain words. Don't split it into clicks.
@@ -29,6 +31,7 @@ Goal: Halo works on this Mac and the user's own agent can call it. Do the steps 
 | `halo/desktop.py` | clicking, typing, pictures, what needs a yes |
 | `halo/mac_ui.py`, `halo/mac_win32.py` | macOS accessibility, windows and input |
 | `halo/model.py`, `halo/config.py` | the model connection and the settings |
-| `cursor_mac/` | the on-screen cursor (Swift + Metal) |
+| `halo/voice/` | optional: hearing, speaking, the conversation |
+| `cursor_mac/` | the on-screen cursor, orb and captions (Swift + Metal) |
 
-Settings (environment): `HALO_MODEL`, `HALO_EFFORT`, `HALO_TIER` (`priority` is faster and uses more), `HALO_API_URL`, `HALO_CURSOR=0` (no cursor), `HALO_CAPTURE=1` (the cursor shows up in screen recordings).
+Settings (environment): `HALO_MODEL`, `HALO_EFFORT`, `HALO_TIER` (`priority` is faster and uses more), `HALO_API_URL`, `HALO_CURSOR=0` (no cursor), `HALO_CAPTURE=1` (the cursor and orb show up in screen recordings), `HALO_VOICE`, `HALO_VOICE_DIR`, `HALO_HEARING`.
