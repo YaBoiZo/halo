@@ -48,6 +48,7 @@ MOVED_PX = 40  # the user moving the mouse this far stops the run
 PENDING: dict[str, Any] = {}  # a risky click/key held until the user says yes: {"action", "args", "ask"}
 IDLE_S = 300  # Pilot switches itself off after 5 quiet minutes: stray audio can't drive
 _RUN = threading.Lock()  # one run at a time: two would fight over the mouse
+_TASK_RUN = threading.Lock()  # keep a multi-part request together across its steps
 
 PROMPT = """You are Halo: you operate the user's Windows PC for them.
 Each turn you get the user's request, the active window and its controls
@@ -679,9 +680,33 @@ def _direct_open(name: str) -> bool:
 
 
 def run(conv: str, said: str, run_tool=None, *, context: str = "",
-        talk: str = "", cancelled: Callable[[], bool] = lambda: False, may_pass: bool = False):  # noqa: ANN001, PLR0912, PLR0915  -> Iterator[str]
+        talk: str = "", cancelled: Callable[[], bool] = lambda: False, may_pass: bool = False):  # noqa: ANN001
+    """Run explicit sequential requests one outcome at a time."""
+    if not _TASK_RUN.acquire(blocking=False):
+        yield "I'm already driving. Press Esc three times to stop me first."
+        return
+    try:
+        steps = [part.strip() for part in re.split(r"[.!?]\s+then\s+", said, flags=re.I)]
+        previous = context
+        for index, step in enumerate(steps):
+            answer: list[str] = []
+            for piece in _run_one(conv, step, run_tool, context=previous, talk=talk,
+                                  cancelled=cancelled, may_pass=may_pass):
+                answer.append(piece)
+                yield piece
+            if STATE["status"] != "done":
+                return
+            previous = f"{previous}\nCompleted request: {step}\nResult: {''.join(answer).strip()}".strip()
+            if index < len(steps) - 1:
+                yield " "
+    finally:
+        _TASK_RUN.release()
+
+
+def _run_one(conv: str, said: str, run_tool=None, *, context: str = "",
+             talk: str = "", cancelled: Callable[[], bool] = lambda: False, may_pass: bool = False):  # noqa: ANN001, PLR0912, PLR0915  -> Iterator[str]
     """Do the request, yielding what Ultron says. Ends on done, Esc three times or a nudge."""
-    from halo import desktop as desktop_control
+    from halo import config, desktop as desktop_control
 
     # "click the second video" is over once it is clicked: no second look, the next command does that
     one_click = re.match(r"(?:double[- ]?|right[- ]?)?(?:click|tap|select|choose)\b(?!.*\b(?:and|then)\b)", said.strip(), re.I)
@@ -763,13 +788,13 @@ def run(conv: str, said: str, run_tool=None, *, context: str = "",
             began = time.monotonic()
             shots: list[Any] = []       # the picture is taken while the controls are read
             taking = threading.Thread(target=lambda: shots.extend(desktop_control.grab_views(None)), daemon=True)
-            if live and not opened:
+            if config.PILOT_IMAGES and live and not opened:
                 taking.start()
             screen = _screen(conv, run_tool, opened)
             if opened and site and not _WINDOW.search(screen):
                 screen = _screen(conv, run_tool)        # a page's title need not name its site: look at what is there
             site = False
-            if live and opened and not (first and not first[2] and not previous_screen):
+            if config.PILOT_IMAGES and live and opened and not (first and not first[2] and not previous_screen):
                 taking.start()
             if taking.ident:
                 taking.join(4)

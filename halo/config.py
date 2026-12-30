@@ -10,6 +10,7 @@ CODEX_AUTH = Path(os.getenv("HALO_CODEX_AUTH", "~/.codex/auth.json")).expanduser
 PILOT_MODEL = os.getenv("HALO_MODEL", "gpt-6.1-terra")
 PILOT_EFFORT = os.getenv("HALO_EFFORT", "none")
 PILOT_TIER = os.getenv("HALO_TIER", "")             # "priority" is faster and uses more of your allowance
+PILOT_IMAGES = os.getenv("HALO_IMAGES", "1") == "1"
 PILOT_STEP_TIMEOUT_S = float(os.getenv("HALO_STEP_TIMEOUT_S", "25"))
 SHOW_CURSOR = os.getenv("HALO_CURSOR", "1") == "1"
 

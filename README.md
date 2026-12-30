@@ -30,7 +30,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 
 ## The model
 
-Halo needs a model that can see. It uses the first of these it finds:
+Halo can use screenshots with a vision model, or accessibility controls with a text model. It uses the first of these it finds:
 
 | You have | Halo uses | Cost |
 |---|---|---|
@@ -38,7 +38,7 @@ Halo needs a model that can see. It uses the first of these it finds:
 | the Codex CLI signed in (`codex login`) | your ChatGPT plan | counts against your plan's limits |
 
 OpenAI doesn't document the second way for other apps, so it could stop working, and it's on you to check it fits your plan's terms.
-The default model is `gpt-6.1-terra`. Change it with `HALO_MODEL`, or point `HALO_API_URL` at any server that speaks the Responses API and takes pictures. No key is stored in this folder.
+The default model is `gpt-6.1-terra`. Change it with `HALO_MODEL`, or point `HALO_API_URL` at a server that speaks the Responses API. Set `HALO_IMAGES=0` for a text-only local model; Halo will use accessibility controls without screenshots. Explicit requests separated by `. Then` run in order, with each result passed to the next step. No key is stored in this folder.
 
 ## Talk to it
 
