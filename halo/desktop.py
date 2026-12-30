@@ -795,7 +795,7 @@ def _capture_box(r: Any) -> tuple[int, int, int, int] | None:
     return box if box[0] < box[2] and box[1] < box[3] else None
 
 
-def _grab_mac(box: tuple[int, int, int, int]):
+def _grab_mac(box: tuple[int, int, int, int], allow_full: bool = False):
     """That part of the screen at one pixel per point, so the tags land where the controls are."""
     import os
     import subprocess
@@ -806,8 +806,19 @@ def _grab_mac(box: tuple[int, int, int, int]):
     fd, path = tempfile.mkstemp(suffix=".png")
     os.close(fd)
     try:
-        subprocess.run(["/usr/sbin/screencapture", "-x", f"-R{x},{y},{w_},{h_}", path], check=True, timeout=10,
-                       capture_output=True)
+        try:
+            subprocess.run(["/usr/sbin/screencapture", "-x", f"-R{x},{y},{w_},{h_}", path], check=True, timeout=10,
+                           capture_output=True)
+        except subprocess.CalledProcessError:
+            if not allow_full:
+                raise
+            # Some macOS setups reject -R even though a full-display capture works.
+            subprocess.run(["/usr/sbin/screencapture", "-x", path], check=True, timeout=10,
+                           capture_output=True)
+            with Image.open(path) as shot:
+                if x < 0 or y < 0 or x + w_ > shot.width or y + h_ > shot.height:
+                    raise ValueError("full-display capture does not contain the requested region")
+                return shot.convert("RGB").crop((x, y, x + w_, y + h_))
         with Image.open(path) as shot:
             return shot.convert("RGB").resize((w_, h_))
     finally:
@@ -854,7 +865,7 @@ def picture(hwnd: int | None) -> bytes | None:
             box = _capture_box(win.BoundingRectangle) if private else _screen_box(win)
             if not box:
                 return None
-            img = _grab_mac(box)
+            img = _grab_mac(box, allow_full=not private)
         img.thumbnail((1280, 1280))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=80)
@@ -872,6 +883,7 @@ _SYSTEM_ASKS = {"SecurityAgent", "UserNotificationCenter", "universalAccessAuthW
 def grab_views(hwnd: int | None) -> list[dict[str, Any]]:
     """Every display as it looks now, left to right. With a bank or sign-in window open, only the front window."""
     import io
+    import subprocess
     from concurrent.futures import ThreadPoolExecutor
 
     import Quartz
@@ -889,15 +901,18 @@ def grab_views(hwnd: int | None) -> list[dict[str, Any]]:
                 (int(b[0]), int(b[1]), int(b[0] + b[2]), int(b[1] + b[3])) for _, b, _, _ in auto.mac._screens())
             under = auto.stacked()
 
-        def shoot(box: tuple[int, int, int, int]) -> dict[str, Any]:
-            img = _grab_mac(box)
+        def shoot(box: tuple[int, int, int, int]) -> dict[str, Any] | None:
+            try:
+                img = _grab_mac(box, allow_full=not private)
+            except (subprocess.CalledProcessError, ValueError):
+                return None
             img.thumbnail((1280, 1280))
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=80)
             return {"jpeg": buf.getvalue(), "box": box, "size": img.size, "k": img.width / (box[2] - box[0]),
                     "small": img.convert("L").resize((480, max(1, 480 * img.height // img.width)))}
         with ThreadPoolExecutor(4) as pool:
-            views = list(pool.map(shoot, [b for b in boxes if b]))
+            views = [v for v in pool.map(shoot, [b for b in boxes if b]) if v]
         _UNDER[:] = under
         return views
     except Exception:  # noqa: BLE001 - a picture only helps, the list of controls still works
@@ -1087,7 +1102,7 @@ def _locate(win: Any, target: str) -> _El | None:
     try:
         if win is not None and _user32.GetForegroundWindow() != win.NativeWindowHandle:
             return None
-        img = _grab_mac(box) if MAC else ImageGrab.grab(bbox=box, all_screens=True).convert("RGB")
+        img = _grab_mac(box, allow_full=not private) if MAC else ImageGrab.grab(bbox=box, all_screens=True).convert("RGB")
     finally:
         CURSOR["hidden"] = False
     draw, font = ImageDraw.Draw(img), ImageFont.load_default(size=15)
