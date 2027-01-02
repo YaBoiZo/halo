@@ -746,6 +746,9 @@ def _run_one(conv: str, said: str, run_tool=None, *, context: str = "",
         last_action = ""
         last_key = None
         stuck = 0
+        placed: set[tuple] = set()     # window moves that already verified this run
+        replays = 0
+        focus_streak = 0    # a model once focused window 1 / window 2 for 33 steps and never opened a menu
         site = False
         page_words = ""
         facts: list[str] = []
@@ -935,9 +938,33 @@ def _run_one(conv: str, said: str, run_tool=None, *, context: str = "",
                         break
                     yield finish("That step didn't work. I stopped before repeating it.", "stopped")
                     return
+                if cmd != "window":
+                    focus_streak = 0
                 if cmd == "window":
+                    # numbers refresh each round, handles don't: the same move on the same window is a replay
+                    nums = a.get("numbers") or [a["number"]]
+                    move = (a["action"], a["destination"], tuple(rows[n - 1]["hwnd"] if 0 < n <= len(rows) else -n for n in nums))
+                    if a["action"] in ("snap", "move", "tile", "maximize") and move in placed:
+                        replays += 1
+                        if replays >= 3:    # a model looped snap left / snap right 216 times
+                            yield finish("Done, the windows are placed.", "done")
+                            return
+                        done_lines.append(f"{line.strip()} -> Skipped: already done and verified. If the layout is right, write done.")
+                        acted = True
+                        continue
+                    focus_streak = focus_streak + 1 if a["action"] == "focus" else 0
+                    if focus_streak > 4:
+                        yield finish("I kept switching between windows without getting anywhere, so I stopped.", "stuck")
+                        return
+                    if focus_streak > 2:
+                        done_lines.append(f"{line.strip()} -> Skipped: that window is already in front. Do the next real step "
+                                          "(open a menu, click, press keys), don't focus again.")
+                        acted = True
+                        continue
                     result = _window_step(a, rows, cancelled) if a["action"] != "close" or _CLOSING.search(said) \
                         else "Refused: the user didn't ask to close anything."
+                    if result.startswith("Verified"):
+                        placed.add(move)
                 else:
                     result = _do(conv, cmd, a, said, stop, run_tool, app, hwnd)
                 if result.startswith("PAGE:"):
