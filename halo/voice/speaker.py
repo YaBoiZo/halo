@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -104,6 +105,54 @@ def _smooth(samples: np.ndarray, rate: int) -> np.ndarray:
     return out
 
 
+class _Out:
+    """One sound stream for a whole answer. Sentences are queued into it, so nothing starts or stops between them
+    (each new stream clicked), and its buffer is big enough that a busy Mac (hearing, echo removal, the next
+    sentence being made) can't starve it into static."""
+    LATENCY_S = 0.25
+
+    def __init__(self, rate: int) -> None:
+        import sounddevice as sd
+        self.rate, self.played = rate, 0        # played: samples handed to the speaker so far
+        self._queue = np.zeros(0, np.float32)
+        self._lock = threading.Lock()
+        self._stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32", latency=self.LATENCY_S,
+                                       callback=self._fill)
+        self._stream.start()
+
+    def _fill(self, out: np.ndarray, frames: int, _time, _status) -> None:  # noqa: ANN001
+        with self._lock:
+            n = min(frames, len(self._queue))
+            out[:n, 0] = self._queue[:n]
+            out[n:, 0] = 0.0                    # nothing ready yet: silence, not a stop
+            self._queue = self._queue[n:]
+            self.played += n
+
+    def add(self, samples: np.ndarray) -> int:
+        """Queue it; returns where it starts, counted like played."""
+        with self._lock:
+            start = self.played + len(self._queue)
+            self._queue = np.concatenate([self._queue, samples.astype(np.float32)])
+            return start
+
+    def close(self, cut: threading.Event) -> None:
+        """Let it finish, or after stop() fade out in 10 ms. Never a hard cut: that crackles."""
+        with self._lock:
+            if cut.is_set():
+                keep = min(len(self._queue), int(self.rate * 0.01))
+                self._queue = self._queue[:keep] * np.linspace(1.0, 0.0, keep, dtype=np.float32)
+            deadline = time.monotonic() + len(self._queue) / self.rate + 2.0   # never hang if the sound device died
+        while time.monotonic() < deadline:
+            with self._lock:
+                if not len(self._queue):
+                    break
+            time.sleep(0.01)
+        try:
+            self._stream.stop()                 # plays out what the speaker still holds, then stops
+        finally:
+            self._stream.close()
+
+
 class Speaker:
     """Speaks sentence by sentence: the first one plays while the next is still being made."""
     def __init__(self) -> None:
@@ -147,6 +196,7 @@ class Speaker:
             self.speaking = True
             if self.room:
                 self.room.set(True)
+            out: _Out | None = None
             try:
                 for n, part in enumerate(parts):
                     while not ready[n].wait(0.05):
@@ -154,26 +204,37 @@ class Speaker:
                             return
                     if self._cut.is_set() or made[n] is None:
                         return
-                    self._play(part, *made[n])
+                    samples, rate = made[n]
+                    if out is None or out.rate != rate:
+                        if out:
+                            out.close(self._cut)
+                        out = _Out(rate)
+                    self._play(out, part, samples, rate)
             finally:
+                if out:
+                    out.close(self._cut)
                 self.speaking = False
 
-    def _play(self, text: str, samples: np.ndarray, rate: int) -> None:
-        import sounddevice as sd
+    def _play(self, out: _Out, text: str, samples: np.ndarray, rate: int) -> None:
+        """Queue one sentence behind the one still playing and move the orb with it. Returns just before it ends,
+        so the next sentence joins it with no gap and no new stream."""
         samples = _smooth(samples, rate)
         levels = loudness(samples, rate)
+        start = out.add(samples)
+        size = int(rate * STEP_S)
         try:
-            # a big buffer: the next sentence is being made at the same time, and a busy CPU must not starve the sound
-            sd.play(samples, rate, latency="high")
+            while out.played < start:
+                if self._cut.wait(0.01):
+                    return
             if self.echo:
                 self.echo.play(samples, rate)
             cursor.send({"orb": "speak", "words": word_times(text, levels), "level": 0.0})
-            for level in levels:
+            for n, level in enumerate(levels):
+                while out.played - start < n * size:
+                    if self._cut.wait(0.01):
+                        return
                 cursor.send({"orb": "speak", "level": round(level, 3)})
-                if self._cut.wait(STEP_S):
-                    break
         finally:
-            sd.stop()
             if self.echo:
                 self.echo.stop()
 
