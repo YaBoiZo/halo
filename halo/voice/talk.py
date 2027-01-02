@@ -18,6 +18,12 @@ _DONE = re.compile(r"(?:(?:ok|okay|alright|cool|great|perfect|nice)[,. ]+)*(?:th
                    r"i'?m good|we'?re good|all good|bye|goodbye)(?:[,. ]+(?:halo|so much|a lot|for now))*[.! ]*", re.I)
 
 
+def tail(text: str, limit: int = 90) -> str:
+    """The end of what was said, cut at a word: the newest words matter."""
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[-limit:].split(" ", 1)[-1]
+
+
 class Talk:
     def __init__(self, speaker, do=None, room=None) -> None:  # noqa: ANN001
         self.speaker, self._do, self.room = speaker, do or cli.do, room
@@ -37,7 +43,8 @@ class Talk:
     def turn(self, task: str) -> str:
         """One request from start to spoken answer. The orb stays up the whole time."""
         killswitch.turn_stop.set(self._stop)
-        cursor.send({"orb": "think", "status": "Working..."})
+        cursor.send({"orb": "think", "status": tail(task)})       # what you asked, while it starts
+        threading.Thread(target=self._show_steps, daemon=True).start()
         threading.Thread(target=self._cue, daemon=True).start()     # said while the work already starts
         filler = threading.Timer(FILLER_S, self._still_on_it)
         filler.daemon = True
@@ -53,6 +60,30 @@ class Talk:
             self.speaker.say(said)
         self._listen_on()
         return said
+
+    def _show_steps(self) -> None:
+        """Under the orb: the step it is on right now ("Opening Notes", "Typing the list")."""
+        shown = ""
+        time.sleep(1.5)     # your words stay up a moment first
+        while self.busy and not self._stop.is_set():
+            step = str(pilot.STATE.get("status") or "")
+            if step and step != shown and not self.speaker.speaking:
+                shown = step
+                cursor.send({"orb": "think", "status": tail(step, 60)})
+            time.sleep(0.4)
+
+    @property
+    def listening(self) -> bool:
+        return not self.busy and time.monotonic() <= self._open_until
+
+    def words_so_far(self, text: str) -> None:
+        """Your words on screen while you are still talking."""
+        if self.listening and not self.speaker.speaking:
+            cursor.send({"orb": "listen", "status": tail(_NAME.sub("", text) or text)})
+
+    def mic_level(self, level: float) -> None:
+        if self.listening:
+            cursor.send({"level": round(level, 3)})
 
     def _cue(self) -> None:
         self.speaker.say("On it.")
@@ -194,7 +225,7 @@ def main(typed: bool) -> int:
         ears = Ears()
         talk.speaker.echo = ears.echo
         print('Listening. Say "Halo", then what to do. "Stop" stops it. Ctrl-C ends it.', flush=True)
-        for heard in ears.listen():
+        for heard in ears.listen(lambda: talk.listening, talk.words_so_far, talk.mic_level):
             talk.hear(*heard)
     except (KeyboardInterrupt, EOFError):
         print()

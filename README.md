@@ -52,7 +52,7 @@ The default model is `gpt-6.1-terra`. Change it with `HALO_MODEL`, or point `HAL
 - The first start asks before it downloads the voice (about 350 MB), then gets the speech model (about 480 MB).
 - A whole request ("open Notes.") is acted on a third of a second after you stop; a half one ("write an email to, uh...") waits for the rest.
 - It says "On it." right away and starts answering after its first sentence is ready, not after the whole reply.
-- The orb stays up while you talk: Listening, Working, then Still listening. For 15 seconds after an answer you can go on without saying "Halo". "Thanks" or "that's all" ends it.
+- The orb stays up while you talk, with live captions: your words as you say them, what you asked and the step it is on while it works, its own words as it speaks, then Still listening. For 15 seconds after an answer you can go on without saying "Halo". "Thanks" or "that's all" ends it.
 - Music and videos dip while Halo listens or talks and come back while it works. macOS asks once to let it reach other apps' sound; say no and nothing dips. `HALO_DUCK=1` turns it off.
 - Say "stop" to stop it, even while it talks. While it works, only a clear voice close to the Mac counts, so a video or its own echo can't cancel it. Anything else you say then ("make it short") is passed to the job.
 - `halo talk --learn-voice` teaches it your voice (three sentences, a 26 MB model). After that it takes orders only from you. `--forget-voice` undoes it.

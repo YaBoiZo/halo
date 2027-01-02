@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 import numpy as np
@@ -27,6 +27,7 @@ CHUNK = 1280                # 80 ms
 CHUNK_S = CHUNK / RATE
 PAUSE_S, LONGEST_S, SHORTEST_S = 0.9, 20.0, 0.25
 WARM_S = 90.0              # keep the speech model warm
+PARTIAL_S = 0.7            # live caption of your words this often
 EARLY_S = 0.35             # read what was said this soon into a pause
 MIDWAY_S = 2.2             # a sentence that stopped mid-thought waits this long
 _FRAME = RATE // 100
@@ -167,14 +168,17 @@ class Ears:
         text = " ".join(p.text.strip() for p in parts if p.no_speech_prob <= 0.7 and p.avg_logprob >= -1.1).strip()
         return "" if _NOBODY.fullmatch(text) else text
 
-    def listen(self) -> Iterator[Heard]:
+    def listen(self, show: Callable[[], bool] = lambda: False, on_words: Callable[[str], None] | None = None,
+               on_level: Callable[[float], None] | None = None) -> Iterator[Heard]:
         """Every sentence said near the Mac, until the program ends.
-        A short pause ends a sentence that is clearly a whole request ("open Notes."), a long one ends the rest."""
+        A short pause ends a sentence that is clearly a whole request ("open Notes."), a long one ends the rest.
+        While show() is true, your words so far go to on_words as you talk, and the mic level to on_level."""
         import sounddevice as sd
         heard: queue.Queue[np.ndarray] = queue.Queue()
         sentences = Sentences()
         quiet_since = time.monotonic()
         early: str | None = None        # the text already read at this pause
+        partial_at, level_tick = 0.0, 0
         with sd.InputStream(samplerate=RATE, blocksize=CHUNK, channels=1, dtype="int16", device=_mic(),
                             callback=lambda data, *_: heard.put(data[:, 0].copy())):
             while True:
@@ -182,7 +186,17 @@ class Ears:
                     chunk = heard.get(timeout=1)
                 except queue.Empty:
                     continue
-                audio = sentences.feed(self.echo.clean(chunk))
+                chunk = self.echo.clean(chunk)
+                audio = sentences.feed(chunk)
+                showing = show()
+                level_tick += 1
+                if showing and on_level and level_tick % 2 == 0:
+                    on_level(min(1.0, voice_level(chunk) / 1200))
+                if showing and on_words and audio is None and sentences.quiet_s == 0 and heard.empty() \
+                        and time.monotonic() - partial_at >= PARTIAL_S and (so_far := sentences.so_far()) is not None:
+                    partial_at = time.monotonic()
+                    if words := self.words(so_far):
+                        on_words(words)
                 if audio is None and sentences.quiet_s >= EARLY_S and early is None and heard.empty():
                     if (so_far := sentences.so_far()) is not None:
                         early = self.words(so_far)

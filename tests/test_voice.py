@@ -176,3 +176,22 @@ def test_a_sentence_can_be_cut_at_a_short_pause():
         assert s.feed(c) is None
     assert s.quiet_s >= ears.EARLY_S and s.so_far() is not None
     assert s.cut() is not None and s.quiet_s == 0
+
+
+def test_your_words_show_live_only_while_it_listens(orb):
+    t = make()
+    t.words_so_far("open the")              # not talking to it: nothing on screen
+    assert orb == []
+    t.hear("Halo, open Notes")
+    finish(t)
+    orb.clear()
+    t.words_so_far("and now close")
+    t.mic_level(0.4)
+    assert orb == [{"orb": "listen", "status": "and now close"}, {"level": 0.4}]
+
+
+def test_the_request_shows_while_it_works(orb):
+    t = make()
+    t.hear("Halo, open Notes")
+    finish(t)
+    assert orb[0] == {"orb": "think", "status": "open Notes"}
