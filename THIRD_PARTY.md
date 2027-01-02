@@ -40,3 +40,8 @@ Nothing here is in this repo. `pip install -e '.[voice]'` and the first `halo ta
 - faster-whisper (MIT) with OpenAI's Whisper small.en weights (MIT)
 - WebRTC echo remover through livekit (Apache-2.0)
 - sounddevice (MIT)
+
+## WeSpeaker ResNet34 (voice lock, downloaded on first use)
+
+Model `voxceleb_resnet34_LM.onnx` from https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM,
+trained on VoxCeleb, licensed CC BY 4.0. Only downloaded when you run `halo talk --learn-voice`.

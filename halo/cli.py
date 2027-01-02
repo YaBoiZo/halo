@@ -64,6 +64,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="halo", description="Say what to do on your Mac. Esc three times stops it.")
     parser.add_argument("task", nargs="+", help='a request in plain words, or "talk", "check" or "mcp"')
     parser.add_argument("--type", action="store_true", help="with talk: type instead of speaking, it still answers out loud")
+    parser.add_argument("--learn-voice", action="store_true", help="with talk: teach it your voice, then only you can give it orders")
+    parser.add_argument("--forget-voice", action="store_true", help="with talk: forget your voice, everyone is heard again")
     parser.add_argument("-v", "--verbose", action="store_true", help="show each step")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args()
@@ -77,6 +79,12 @@ def main() -> int:
         return 0
     if args.task == ["talk"]:
         from halo.voice import talk
+        if args.learn_voice:
+            return talk.learn_voice()
+        if args.forget_voice:
+            from halo.voice import voice_id
+            print("Forgot your voice. Everyone is heard again." if voice_id.forget() else "No voice was learned.")
+            return 0
         return talk.main(typed=args.type)
     cursor.build()
     print(do(" ".join(args.task)))

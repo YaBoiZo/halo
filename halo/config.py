@@ -22,6 +22,9 @@ HEARING = os.getenv("HALO_HEARING", "small.en")     # any faster-whisper model
 MIC = os.getenv("HALO_MIC", "")                     # part of the microphone's name; empty = the Mac's default
 DUCK_LEVEL = float(os.getenv("HALO_DUCK", "0.15"))  # other sound while Halo listens or talks; 1 turns this off
 STAYS_S = float(os.getenv("HALO_STAYS_S", "15"))    # after an answer, go on without saying "Halo"
+VOICE_ID_ENABLED = os.getenv("HALO_VOICE_LOCK", "1") == "1"      # only once you taught it your voice
+VOICE_ID_THRESHOLD = float(os.getenv("HALO_VOICE_LOCK_AT", "0.3"))  # you score ~0.4-0.5, other people ~0.1
+VOICE_ID_MIN_SPEECH_S = 0.8     # shorter clips ("yes", "stop") can't be judged, so they pass
 FOLLOWUP_LOUD = float(os.getenv("HALO_FOLLOWUP_LOUD", "2"))  # a follow-up must be this x the room's speech bar
 
 # short names -> the app's name in /Applications

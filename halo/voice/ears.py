@@ -8,17 +8,27 @@ import threading
 import time
 from collections import deque
 from collections.abc import Iterator
+from typing import NamedTuple
 
 import numpy as np
 
 from halo import config as cfg
+from halo.voice import intent, voice_id
 
 logger = logging.getLogger(__name__)
+
+
+class Heard(NamedTuple):
+    text: str
+    clear: bool     # said loudly, close to the Mac: not a TV across the room or its own echo
+    owner: bool     # the voice it learned (always True until it learned one)
 RATE = 16000
 CHUNK = 1280                # 80 ms
 CHUNK_S = CHUNK / RATE
 PAUSE_S, LONGEST_S, SHORTEST_S = 0.9, 20.0, 0.25
 WARM_S = 90.0              # keep the speech model warm
+EARLY_S = 0.35             # read what was said this soon into a pause
+MIDWAY_S = 2.2             # a sentence that stopped mid-thought waits this long
 _FRAME = RATE // 100
 # what Whisper makes up when nobody spoke
 _NOBODY = re.compile(r"(?:(?:thank you|thanks)(?: (?:so|very) much)?(?: for (?:watching|listening|joining).*)?|you|bye|"
@@ -40,11 +50,21 @@ class Sentences:
         self._chunks: list[np.ndarray] = []
         self._loud = self._quiet = 0
         self._peak = 0.0
+        self._bar = 120.0
+        self.pause_s = PAUSE_S      # a sentence that stopped mid-thought gets longer
         self.last_peak = self.last_bar = 0.0
+
+    @property
+    def quiet_s(self) -> float:
+        """How long the sentence in progress has been quiet (0 when nobody is talking)."""
+        return self._quiet * CHUNK_S if self._chunks else 0.0
+
+    def so_far(self) -> np.ndarray | None:
+        return np.concatenate(self._chunks) if self._chunks and self._loud * CHUNK_S >= SHORTEST_S else None
 
     def feed(self, chunk: np.ndarray) -> np.ndarray | None:
         level = voice_level(chunk)
-        bar = max(self.floor * 3.5, 120.0)
+        bar = self._bar = max(self.floor * 3.5, 120.0)
         if not self._chunks:
             self._before.append(chunk)
             if level < bar:
@@ -62,11 +82,16 @@ class Sentences:
         speech = level > max(bar, self._peak * 0.2)     # far below the loudest word is the room, not the sentence
         self._quiet = 0 if speech else self._quiet + 1
         self._loud += speech
-        if self._quiet * CHUNK_S < PAUSE_S and len(self._chunks) * CHUNK_S < LONGEST_S:
+        if self._quiet * CHUNK_S < self.pause_s and len(self._chunks) * CHUNK_S < LONGEST_S:
             return None
+        return self.cut()
+
+    def cut(self) -> np.ndarray | None:
+        """End the sentence now: the pause ran out, or what was said is clearly a whole request."""
         audio, loud = np.concatenate(self._chunks), self._loud
-        self.last_peak, self.last_bar = self._peak, bar     # how clearly it was said, for follow-ups
-        self._chunks, self._loud, self._peak = [], 0, 0.0
+        self.last_peak, self.last_bar = self._peak, self._bar   # how clearly it was said, for follow-ups
+        self._chunks, self._loud, self._peak, self._quiet = [], 0, 0.0, 0
+        self.pause_s = PAUSE_S
         self._before.clear()
         return audio if loud * CHUNK_S >= SHORTEST_S else None
 
@@ -142,13 +167,14 @@ class Ears:
         text = " ".join(p.text.strip() for p in parts if p.no_speech_prob <= 0.7 and p.avg_logprob >= -1.1).strip()
         return "" if _NOBODY.fullmatch(text) else text
 
-    def listen(self) -> Iterator[tuple[str, bool]]:
-        """Every sentence said near the Mac as (text, said clearly), until the program ends.
-        Clearly = well over the room's own noise: someone talking to the Mac, not a TV across the room."""
+    def listen(self) -> Iterator[Heard]:
+        """Every sentence said near the Mac, until the program ends.
+        A short pause ends a sentence that is clearly a whole request ("open Notes."), a long one ends the rest."""
         import sounddevice as sd
         heard: queue.Queue[np.ndarray] = queue.Queue()
         sentences = Sentences()
         quiet_since = time.monotonic()
+        early: str | None = None        # the text already read at this pause
         with sd.InputStream(samplerate=RATE, blocksize=CHUNK, channels=1, dtype="int16", device=_mic(),
                             callback=lambda data, *_: heard.put(data[:, 0].copy())):
             while True:
@@ -157,14 +183,32 @@ class Ears:
                 except queue.Empty:
                     continue
                 audio = sentences.feed(self.echo.clean(chunk))
+                if audio is None and sentences.quiet_s >= EARLY_S and early is None and heard.empty():
+                    if (so_far := sentences.so_far()) is not None:
+                        early = self.words(so_far)
+                        if early and intent.is_complete(early):
+                            audio, text = sentences.cut(), early
+                            early = None
+                            yield self._heard(text, audio, sentences)
+                            continue
+                        if early and intent.unfinished(early):
+                            sentences.pause_s = MIDWAY_S    # "click the, uh..." - wait for the rest
+                elif sentences.quiet_s == 0:
+                    early = None
                 if audio is None:
                     if time.monotonic() - quiet_since > WARM_S:     # an idle model answers the next word slowly
                         self.words(np.zeros(RATE // 2, np.int16))
                         quiet_since = time.monotonic()
                     continue
-                quiet_since = time.monotonic()
+                quiet_since, early = time.monotonic(), None
                 if text := self.words(audio):
-                    yield text, sentences.last_peak >= sentences.last_bar * cfg.FOLLOWUP_LOUD
+                    yield self._heard(text, audio, sentences)
+
+    @staticmethod
+    def _heard(text: str, audio: np.ndarray, sentences: Sentences) -> Heard:
+        clear = sentences.last_peak >= sentences.last_bar * cfg.FOLLOWUP_LOUD
+        owner, _ = voice_id.owner_check(audio)
+        return Heard(text, clear, owner)
 
 
 def _mic() -> int | None:

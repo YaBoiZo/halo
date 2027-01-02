@@ -153,3 +153,26 @@ def test_a_sentence_ends_at_the_pause_and_a_click_is_not_one():
     out = [s.feed(c) for c in [hush] * 5 + [tone] * 10 + [hush] * 14]
     assert sum(o is not None for o in out) == 1
     assert not any(o is not None for o in [s.feed(c) for c in [tone] + [hush] * 20])
+
+
+def test_someone_else_cannot_give_orders():
+    t = make()
+    t.hear("Halo, delete everything", owner=False)
+    assert t._job is None
+
+
+def test_a_whole_request_ends_early_and_a_half_one_waits():
+    from halo.voice import intent
+    assert intent.is_complete("Open Notes.") and intent.is_complete("what time is it")
+    assert not intent.is_complete("write an email to") and not intent.is_complete("open")
+    assert intent.unfinished("click YouTube in the, uh") == "click YouTube in the"
+
+
+def test_a_sentence_can_be_cut_at_a_short_pause():
+    tone = (np.sin(np.arange(ears.CHUNK) * 2 * np.pi * 600 / ears.RATE) * 6000).astype(np.int16)
+    hush = np.zeros(ears.CHUNK, np.int16)
+    s = ears.Sentences()
+    for c in [hush] * 5 + [tone] * 10 + [hush] * 5:
+        assert s.feed(c) is None
+    assert s.quiet_s >= ears.EARLY_S and s.so_far() is not None
+    assert s.cut() is not None and s.quiet_s == 0

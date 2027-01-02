@@ -86,8 +86,11 @@ class Talk:
         finally:
             self.speaker.stop()
 
-    def hear(self, text: str, clear: bool = True) -> None:
-        """One sentence from the room. clear = said loudly, close to the Mac, not a TV or its own echo."""
+    def hear(self, text: str, clear: bool = True, owner: bool = True) -> None:
+        """One sentence from the room. clear = said loudly, close to the Mac, not a TV or its own echo.
+        owner = the voice it learned (--learn-voice); anyone else is ignored, stop words included."""
+        if not owner:
+            return
         named = _NAME.match(text)
         task = (text[named.end():] if named else text).strip()
         if self.busy:
@@ -137,6 +140,33 @@ def _files_ready() -> bool:
     return True
 
 
+def learn_voice() -> int:
+    """Teach Halo your voice: three sentences, read out loud. After that it takes orders only from you."""
+    import sounddevice as sd
+    from halo.voice import voice_id
+    from halo.voice.ears import RATE, _mic
+    if not voice_id.ensure_model():
+        print("Could not download the voice model (26 MB). Check the internet and try again.")
+        return 1
+    clips = []
+    for line in voice_id.LINES:
+        for _ in range(3):
+            input(f'Press Enter, then read this out loud (4 s):\n  "{line}"\n> ')
+            clip = sd.rec(4 * RATE, samplerate=RATE, channels=1, dtype="int16", device=_mic())
+            sd.wait()
+            if voice_id.speech_seconds(clip[:, 0]) >= cfg.VOICE_ID_MIN_SPEECH_S:
+                clips.append(clip[:, 0])
+                print("  got it.")
+                break
+            print("  too quiet or too short, try again.")
+        else:
+            print("Not enough speech recorded. Nothing saved.")
+            return 1
+    voice_id.enroll(clips)
+    print("Learned. Halo now takes orders only from your voice. Undo it with: halo talk --forget-voice")
+    return 0
+
+
 def main(typed: bool) -> int:
     try:
         import kokoro_onnx, sounddevice  # noqa: E401, F401
@@ -164,8 +194,8 @@ def main(typed: bool) -> int:
         ears = Ears()
         talk.speaker.echo = ears.echo
         print('Listening. Say "Halo", then what to do. "Stop" stops it. Ctrl-C ends it.', flush=True)
-        for text, clear in ears.listen():
-            talk.hear(text, clear)
+        for heard in ears.listen():
+            talk.hear(*heard)
     except (KeyboardInterrupt, EOFError):
         print()
     finally:
