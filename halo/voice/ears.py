@@ -18,6 +18,7 @@ RATE = 16000
 CHUNK = 1280                # 80 ms
 CHUNK_S = CHUNK / RATE
 PAUSE_S, LONGEST_S, SHORTEST_S = 0.9, 20.0, 0.25
+WARM_S = 90.0              # keep the speech model warm
 _FRAME = RATE // 100
 # what Whisper makes up when nobody spoke
 _NOBODY = re.compile(r"(?:(?:thank you|thanks)(?: (?:so|very) much)?(?: for (?:watching|listening|joining).*)?|you|bye|"
@@ -39,6 +40,7 @@ class Sentences:
         self._chunks: list[np.ndarray] = []
         self._loud = self._quiet = 0
         self._peak = 0.0
+        self.last_peak = self.last_bar = 0.0
 
     def feed(self, chunk: np.ndarray) -> np.ndarray | None:
         level = voice_level(chunk)
@@ -63,6 +65,7 @@ class Sentences:
         if self._quiet * CHUNK_S < PAUSE_S and len(self._chunks) * CHUNK_S < LONGEST_S:
             return None
         audio, loud = np.concatenate(self._chunks), self._loud
+        self.last_peak, self.last_bar = self._peak, bar     # how clearly it was said, for follow-ups
         self._chunks, self._loud, self._peak = [], 0, 0.0
         self._before.clear()
         return audio if loud * CHUNK_S >= SHORTEST_S else None
@@ -139,14 +142,38 @@ class Ears:
         text = " ".join(p.text.strip() for p in parts if p.no_speech_prob <= 0.7 and p.avg_logprob >= -1.1).strip()
         return "" if _NOBODY.fullmatch(text) else text
 
-    def listen(self) -> Iterator[str]:
-        """Every sentence said near the Mac, as text, until the program ends."""
+    def listen(self) -> Iterator[tuple[str, bool]]:
+        """Every sentence said near the Mac as (text, said clearly), until the program ends.
+        Clearly = well over the room's own noise: someone talking to the Mac, not a TV across the room."""
         import sounddevice as sd
         heard: queue.Queue[np.ndarray] = queue.Queue()
         sentences = Sentences()
-        with sd.InputStream(samplerate=RATE, blocksize=CHUNK, channels=1, dtype="int16",
+        quiet_since = time.monotonic()
+        with sd.InputStream(samplerate=RATE, blocksize=CHUNK, channels=1, dtype="int16", device=_mic(),
                             callback=lambda data, *_: heard.put(data[:, 0].copy())):
             while True:
-                audio = sentences.feed(self.echo.clean(heard.get()))
-                if audio is not None and (text := self.words(audio)):
-                    yield text
+                try:
+                    chunk = heard.get(timeout=1)
+                except queue.Empty:
+                    continue
+                audio = sentences.feed(self.echo.clean(chunk))
+                if audio is None:
+                    if time.monotonic() - quiet_since > WARM_S:     # an idle model answers the next word slowly
+                        self.words(np.zeros(RATE // 2, np.int16))
+                        quiet_since = time.monotonic()
+                    continue
+                quiet_since = time.monotonic()
+                if text := self.words(audio):
+                    yield text, sentences.last_peak >= sentences.last_bar * cfg.FOLLOWUP_LOUD
+
+
+def _mic() -> int | None:
+    """The microphone named in HALO_MIC, else the Mac's default."""
+    if not cfg.MIC:
+        return None
+    import sounddevice as sd
+    for n, device in enumerate(sd.query_devices()):
+        if device["max_input_channels"] and cfg.MIC.lower() in device["name"].lower():
+            return n
+    logger.warning("no microphone called %r, using the default", cfg.MIC)
+    return None

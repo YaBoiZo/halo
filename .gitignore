@@ -11,3 +11,4 @@ secrets*
 *.log
 *.jsonl
 cursor_mac/halo-cursor
+duck_mac/halo-duck

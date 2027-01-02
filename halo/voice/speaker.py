@@ -15,6 +15,7 @@ _FROM = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-fil
 FILES = {"kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
          "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"}
 STEP_S = 0.05
+CUES = ("On it.", "Still on it.", "Yes?")
 _BREAK = {",": 0.16, ";": 0.2, ":": 0.2, ".": 0.32, "!": 0.32, "?": 0.32}
 
 
@@ -90,28 +91,62 @@ def word_times(text: str, levels: list[float]) -> list[list]:
 
 
 class Speaker:
+    """Speaks sentence by sentence: the first one plays while the next is still being made."""
     def __init__(self) -> None:
         from kokoro_onnx import Kokoro
         self._kokoro = Kokoro(str(cfg.VOICE_DIR / "kokoro-v1.0.onnx"), str(cfg.VOICE_DIR / "voices-v1.0.bin"))
         self._cut = threading.Event()
+        self._talk = threading.Lock()
+        self._cues: dict[str, tuple[np.ndarray, int]] = {}
         self.echo = None        # set when the microphone is on, so Halo doesn't hear itself
-        self.render("Ready.")   # the first one is slow
+        self.room = None        # set by halo talk: turns other sound down while Halo speaks
+        self.speaking = False
+        for cue in CUES:        # short lines are ready before they are needed; the first render is slow anyway
+            self._cues[cue] = self.render(cue)
 
     def render(self, text: str) -> tuple[np.ndarray, int]:
+        if text in getattr(self, "_cues", {}):
+            return self._cues[text]
         samples, rate = self._kokoro.create(text, voice=cfg.VOICE, speed=cfg.VOICE_SPEED, lang="en-us")
         return np.asarray(samples, np.float32), rate
 
     def say(self, text: str) -> None:
         """Say it and wait until it is said or stop() is called."""
-        import sounddevice as sd
         text = for_ears(text)
         if not text:
             return
         self._cut.clear()
-        samples, rate = self.render(text)
+        parts = [p for p in re.split(r"(?<=[.!?])\s+", text) if p]
+        made: list[tuple[np.ndarray, int] | None] = [None] * len(parts)
+        ready = [threading.Event() for _ in parts]
+
+        def make() -> None:
+            for n, part in enumerate(parts):
+                if self._cut.is_set():
+                    break
+                try:
+                    made[n] = self.render(part)
+                finally:
+                    ready[n].set()
+        threading.Thread(target=make, daemon=True).start()
+        with self._talk:
+            self.speaking = True
+            if self.room:
+                self.room.set(True)
+            try:
+                for n, part in enumerate(parts):
+                    while not ready[n].wait(0.05):
+                        if self._cut.is_set():
+                            return
+                    if self._cut.is_set() or made[n] is None:
+                        return
+                    self._play(part, *made[n])
+            finally:
+                self.speaking = False
+
+    def _play(self, text: str, samples: np.ndarray, rate: int) -> None:
+        import sounddevice as sd
         levels = loudness(samples, rate)
-        if self._cut.is_set():
-            return
         try:
             sd.play(samples, rate)
             if self.echo:

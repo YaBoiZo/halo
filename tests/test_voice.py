@@ -9,6 +9,7 @@ from halo.voice import ears, speaker, talk  # noqa: E402
 
 class Mute:
     echo = None
+    speaking = False
 
     def __init__(self):
         self.said, self.stopped = [], 0
@@ -35,17 +36,44 @@ def finish(t):
     t._job.join(3)
 
 
+def answers(t):
+    return [s for s in t.speaker.said if s not in speaker.CUES]
+
+
 def test_only_answers_to_its_name_then_stays_open(orb):
     t = make()
     t.hear("open the door for grandma")
     assert t._job is None
     t.hear("Hey Halo, open Notes.")
     finish(t)
-    assert t.speaker.said == ["did open Notes."]
-    assert [m["orb"] for m in orb] == ["think", "hide"]
+    assert answers(t) == ["did open Notes."]
+    assert [m["orb"] for m in orb] == ["think", "listen"]    # the orb stays up, listening
+    assert orb[-1]["status"] == "Still listening..."
     t.hear("now close it")
     finish(t)
-    assert t.speaker.said[-1] == "did now close it"
+    assert answers(t)[-1] == "did now close it"
+
+
+def test_a_far_off_voice_is_not_a_follow_up():
+    t = make()
+    t.hear("Halo, open Notes")
+    finish(t)
+    t.hear("and now for the weather", clear=False)    # the TV
+    assert answers(t) == ["did open Notes"]
+
+
+def test_thanks_ends_the_conversation(orb):
+    t = make()
+    t.hear("Halo, open Notes")
+    finish(t)
+    t.hear("Thanks, Halo.")
+    assert orb[-1] == {"orb": "hide"} and time_open(t) is False
+    t.hear("open Safari")
+    assert answers(t) == ["did open Notes"]
+
+
+def time_open(t):
+    return talk.time.monotonic() <= t._open_until
 
 
 def test_stop_reaches_a_running_job_and_nothing_else_does():
@@ -59,11 +87,30 @@ def test_stop_reaches_a_running_job_and_nothing_else_does():
     t = make(job)
     t.hear("Halo open Notes")
     started.wait(3)
-    t.hear("the weather is nice")
+    t.hear("the weather is nice", clear=False)
     assert t.busy and not t._stop.is_set()
+    t.hear("Stop.", clear=False)        # its own echo or a video saying stop
+    assert not t._stop.is_set()
     t.hear("Stop.")
     finish(t)
-    assert seen == [True] and t.speaker.stopped == 1 and t.speaker.said == []
+    assert seen == [True] and t.speaker.stopped == 1 and answers(t) == []
+
+
+def test_words_said_while_it_works_reach_the_job(monkeypatch):
+    monkeypatch.setattr(talk.pilot, "HEARD", [])
+    started, release = threading.Event(), threading.Event()
+
+    def job(task, ask):
+        started.set()
+        release.wait(3)
+        return "done"
+    t = make(job)
+    t.hear("Halo, write an email to Sam")
+    started.wait(3)
+    t.hear("make it short")
+    release.set()
+    finish(t)
+    assert talk.pilot.HEARD == ["make it short"]
 
 
 def test_a_yes_out_loud_is_not_a_yes(monkeypatch):
@@ -72,7 +119,7 @@ def test_a_yes_out_loud_is_not_a_yes(monkeypatch):
     t.hear("Halo, send it")
     t.hear("yes")
     finish(t)
-    assert t.speaker.said[-1] == "left it"
+    assert answers(t)[-1] == "left it"
 
 
 def test_a_failed_turn_does_not_end_the_conversation():

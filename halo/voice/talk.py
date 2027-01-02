@@ -6,40 +6,77 @@ import sys
 import threading
 import time
 
-from halo import cli, config as cfg, cursor, killswitch
-from halo.voice import speaker as voice
+from halo import cli, config as cfg, cursor, killswitch, pilot
+from halo.voice import room as room_mod, speaker as voice
 
-STAYS_S = 20.0      # after an answer you can go on without saying the name
+LINGER_S = 1.5      # the orb stays this long after the conversation ends
+FILLER_S = 7.0      # a long job says it is still going, once
 _NAME = re.compile(r"^(?:(?:hey|hi|ok|okay|yo)[,. ]+)?(?:halo|hallo|hello|hey low)\b[,.!? ]*", re.I)
 _STOP = re.compile(r"(?:(?:halo|hallo|hello|ok|okay|no|please)[,. ]+)*(?:stop|wait|cancel|quiet|be quiet|shut up|enough|"
                    r"hold on|never ?mind)(?:[,. ]+(?:it|that|now|please|halo))*[.! ]*", re.I)
+_DONE = re.compile(r"(?:(?:ok|okay|alright|cool|great|perfect|nice)[,. ]+)*(?:thanks?|thank you|that'?s (?:all|it|everything)|"
+                   r"i'?m good|we'?re good|all good|bye|goodbye)(?:[,. ]+(?:halo|so much|a lot|for now))*[.! ]*", re.I)
 
 
 class Talk:
-    def __init__(self, speaker, do=None) -> None:  # noqa: ANN001
-        self.speaker, self._do = speaker, do or cli.do
+    def __init__(self, speaker, do=None, room=None) -> None:  # noqa: ANN001
+        self.speaker, self._do, self.room = speaker, do or cli.do, room
         self._stop = threading.Event()
         self._job: threading.Thread | None = None
         self._open_until = 0.0
+        self._lock = threading.Lock()
 
     @property
     def busy(self) -> bool:
         return self._job is not None and self._job.is_alive()
 
+    def _dip(self, down: bool) -> None:
+        if self.room:
+            self.room.set(down)
+
     def turn(self, task: str) -> str:
-        """One request from start to spoken answer."""
+        """One request from start to spoken answer. The orb stays up the whole time."""
         killswitch.turn_stop.set(self._stop)
         cursor.send({"orb": "think", "status": "Working..."})
+        threading.Thread(target=self._cue, daemon=True).start()     # said while the work already starts
+        filler = threading.Timer(FILLER_S, self._still_on_it)
+        filler.daemon = True
+        filler.start()
         try:
             said = self._do(task, ask=self._ask)
         except Exception as exc:  # noqa: BLE001 - one bad turn must not end the conversation
             said = f"That didn't work: {exc}"
+        finally:
+            filler.cancel()
         print(f"halo: {said}", flush=True)
         if not self._stop.is_set():
             self.speaker.say(said)
-        self._open_until = time.monotonic() + STAYS_S
-        cursor.send({"orb": "hide"})
+        self._listen_on()
         return said
+
+    def _cue(self) -> None:
+        self.speaker.say("On it.")
+        if self.busy:
+            self._dip(False)    # your music comes back while it works
+
+    def _still_on_it(self) -> None:
+        if self.busy and not self._stop.is_set() and not self.speaker.speaking:
+            self.speaker.say("Still on it.")
+            self._dip(False)
+
+    def _listen_on(self, status: str = "Still listening...") -> None:
+        """A conversation: go on without the name for a while, the orb showing it is listening."""
+        self._open_until = time.monotonic() + cfg.STAYS_S
+        cursor.send({"orb": "listen", "status": status})
+        self._dip(True)
+        rest = threading.Timer(cfg.STAYS_S + LINGER_S, self._rest)
+        rest.daemon = True
+        rest.start()
+
+    def _end(self) -> None:
+        self._open_until = 0.0
+        self._dip(False)
+        cursor.send({"orb": "hide"})
 
     def _ask(self, question: str) -> bool:
         """Asked out loud, answered with a click: a voice in the room (or in a video) can't say yes for you."""
@@ -49,33 +86,42 @@ class Talk:
         finally:
             self.speaker.stop()
 
-    def hear(self, text: str) -> None:
+    def hear(self, text: str, clear: bool = True) -> None:
+        """One sentence from the room. clear = said loudly, close to the Mac, not a TV or its own echo."""
+        named = _NAME.match(text)
+        task = (text[named.end():] if named else text).strip()
         if self.busy:
-            if _STOP.fullmatch(text):
+            # its own voice leaks back while it talks: only your name or a clear voice counts then
+            if not (named or clear):
+                return
+            if _STOP.fullmatch(text) or _STOP.fullmatch(task):
                 self._stop.set()
                 self.speaker.stop()
+                cursor.send({"orb": "think", "status": "Stopping..."})
+            elif task:
+                pilot.HEARD.append(task)    # read on its next step, like a person adding a detail
+                cursor.send({"orb": "think", "status": f"Got it: {task[:40]}"})
             return
-        named = _NAME.match(text)
-        if not named and time.monotonic() > self._open_until:
+        listening = time.monotonic() <= self._open_until
+        if not named and not (listening and clear):
             return
-        task = text[named.end():] if named else text
-        if _STOP.fullmatch(text):
-            self._open_until = 0.0
-            cursor.send({"orb": "hide"})
+        if _DONE.fullmatch(task) or _STOP.fullmatch(text):
+            if listening or named:
+                self._end()
             return
         if not task:
-            self._open_until = time.monotonic() + STAYS_S
-            cursor.send({"orb": "listen", "status": "Listening..."})
-            threading.Timer(STAYS_S, self._rest).start()
+            self._listen_on("Listening...")
+            threading.Thread(target=self.speaker.say, args=("Yes?",), daemon=True).start()
             return
         print(f"you: {task}", flush=True)
         self._stop.clear()
+        self._open_until = 0.0
         self._job = threading.Thread(target=self.turn, args=(task,), daemon=True)
         self._job.start()
 
     def _rest(self) -> None:
         if not self.busy and time.monotonic() >= self._open_until:
-            cursor.send({"orb": "hide"})
+            self._end()
 
 
 def _files_ready() -> bool:
@@ -102,7 +148,11 @@ def main(typed: bool) -> int:
     if not _files_ready():
         return 1
     cursor.build()
-    talk = Talk(voice.Speaker())
+    room_mod.build()
+    room = room_mod.Room()
+    speaker = voice.Speaker()
+    speaker.room = room
+    talk = Talk(speaker, room=room)
     try:
         if typed:
             print("Type what to do. Ctrl-D ends it.")
@@ -114,10 +164,11 @@ def main(typed: bool) -> int:
         ears = Ears()
         talk.speaker.echo = ears.echo
         print('Listening. Say "Halo", then what to do. "Stop" stops it. Ctrl-C ends it.', flush=True)
-        for text in ears.listen():
-            talk.hear(text)
+        for text, clear in ears.listen():
+            talk.hear(text, clear)
     except (KeyboardInterrupt, EOFError):
         print()
     finally:
+        room.set(False)
         cursor.send({"orb": "hide"})
     return 0
