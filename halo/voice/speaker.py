@@ -90,6 +90,20 @@ def word_times(text: str, levels: list[float]) -> list[list]:
     return [[w, round(real(a), 3), round(real(b), 3)] for w, (a, b) in zip(words, marks)]
 
 
+def _smooth(samples: np.ndarray, rate: int) -> np.ndarray:
+    """No clicks: 5 ms fades at both ends, and nothing over full scale (that crackles)."""
+    out = samples.astype(np.float32, copy=True)
+    peak = float(np.abs(out).max(initial=0.0))
+    if peak > 0.98:
+        out *= 0.98 / peak
+    fade = min(len(out) // 2, int(rate * 0.005))
+    if fade:
+        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        out[:fade] *= ramp
+        out[-fade:] *= ramp[::-1]
+    return out
+
+
 class Speaker:
     """Speaks sentence by sentence: the first one plays while the next is still being made."""
     def __init__(self) -> None:
@@ -146,9 +160,11 @@ class Speaker:
 
     def _play(self, text: str, samples: np.ndarray, rate: int) -> None:
         import sounddevice as sd
+        samples = _smooth(samples, rate)
         levels = loudness(samples, rate)
         try:
-            sd.play(samples, rate)
+            # a big buffer: the next sentence is being made at the same time, and a busy CPU must not starve the sound
+            sd.play(samples, rate, latency="high")
             if self.echo:
                 self.echo.play(samples, rate)
             cursor.send({"orb": "speak", "words": word_times(text, levels), "level": 0.0})
